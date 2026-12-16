@@ -4,6 +4,8 @@
 byte lastButtonState = LOW;
 byte sosState = LOW;
 
+
+NEW SKETCH
 void setup() {
   pinMode(LED_PIN, OUTPUT);
   pinMode(BUTTON_PIN, INPUT);
