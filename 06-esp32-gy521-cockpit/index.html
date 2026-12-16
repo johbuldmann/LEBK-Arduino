@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ESP32 GY-521 3D Motion Cockpit</title>
+<style>
+  :root {
+    --bg: #060a11;
+    --panel: #0c1320;
+    --panel-2: #10192b;
+    --border: #1d2c46;
+    --text: #e6eefb;
+    --muted: #7f93b3;
+    --cyan: #22d3ee;
+    --emerald: #34d399;
+    --amber: #f59e0b;
+    --rose: #fb7185;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 20% 0%, #0e1a2e 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+  }
+  .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(6, 10, 17, 0.85);
+    backdrop-filter: blur(8px);
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .brand-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--amber);
+    box-shadow: 0 0 12px var(--amber);
+    transition: background 0.25s, box-shadow 0.25s;
+  }
+  .brand-dot.live {
+    background: var(--emerald);
+    box-shadow: 0 0 14px var(--emerald);
+  }
+  .brand-dot.err {
+    background: var(--rose);
+    box-shadow: 0 0 14px var(--rose);
+  }
+  .brand h1 {
+    font-size: 15px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    font-weight: 700;
+  }
+  .brand span {
+    color: var(--cyan);
+  }
+  .hud-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .pill {
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .pill b { color: var(--text); font-weight: 600; }
+  button {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s, transform 0.1s;
+  }
+  button:hover { border-color: var(--cyan); background: #14223a; }
+  button:active { transform: translateY(1px); }
+  button.primary { border-color: rgba(34, 211, 238, 0.5); color: var(--cyan); }
+
+  #errorBanner {
+    display: none;
+    background: rgba(251, 113, 133, 0.14);
+    border-bottom: 1px solid rgba(251, 113, 133, 0.45);
+    color: #fecdd3;
+    padding: 10px 20px;
+    font-size: 13px;
+  }
+
+  main {
+    flex: 1;
+    padding: 16px 20px 20px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+    grid-template-rows: minmax(340px, 1fr) 190px;
+    gap: 16px;
+    max-width: 1600px;
+    width: 100%;
+    margin: 0 auto;
+  }
+  .card {
+    background: linear-gradient(180deg, rgba(16, 25, 43, 0.72), rgba(10, 16, 28, 0.92));
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-bottom: 1px solid rgba(29, 44, 70, 0.7);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .card-head .tag { color: var(--cyan); font-weight: 700; }
+  .canvas-wrap {
+    flex: 1;
+    position: relative;
+    min-height: 0;
+  }
+  canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .right-stack {
+    display: grid;
+    grid-template-rows: 1fr 1fr;
+    gap: 16px;
+  }
+  .bottom-strip {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  .hud-readout {
+    position: absolute;
+    bottom: 12px;
+    left: 14px;
+    right: 14px;
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    pointer-events: none;
+  }
+  .metric-box {
+    background: rgba(6, 10, 17, 0.78);
+    border: 1px solid rgba(29, 44, 70, 0.9);
+    border-radius: 8px;
+    padding: 6px 12px;
+    min-width: 96px;
+  }
+  .metric-box .lbl { font-size: 10px; color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; }
+  .metric-box .val { font-size: 20px; font-weight: 700; color: var(--text); margin-top: 2px; }
+  .metric-box.roll .val { color: var(--cyan); }
+  .metric-box.pitch .val { color: var(--emerald); }
+  .metric-box.yaw .val { color: var(--amber); }
+
+  .shock-badge {
+    position: absolute;
+    top: 10px;
+    right: 12px;
+    padding: 4px 9px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    background: rgba(251, 113, 133, 0.2);
+    border: 1px solid var(--rose);
+    color: var(--rose);
+    opacity: 0;
+    transition: opacity 0.15s;
+    pointer-events: none;
+  }
+  .shock-badge.active { opacity: 1; }
+
+  .legend {
+    display: flex;
+    gap: 12px;
+    font-size: 11px;
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+  @media (max-width: 960px) {
+    main {
+      grid-template-columns: 1fr;
+      grid-template-rows: 360px 420px 360px;
+    }
+    .bottom-strip { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div id="statusDot" class="brand-dot"></div>
+    <h1>ESP32 <span>GY-521</span> 3D Motion Cockpit</h1>
+  </div>
+  <div class="hud-controls">
+    <div class="pill mono">STATUS <b id="statusText">CONNECTING</b></div>
+    <div class="pill mono">RATE <b id="hzText">0 Hz</b></div>
+    <div class="pill mono">TEMP <b id="tempText">--.- C</b></div>
+    <div class="pill mono">PEAK G <b id="peakGText">1.00 g</b></div>
+    <button id="btnZeroYaw">Zero Yaw</button>
+    <button id="btnCalibrate" class="primary">Calibrate Gyro</button>
+  </div>
+</header>
+
+<div id="errorBanner" class="mono"></div>
+
+<main>
+  <!-- 3D Viewport -->
+  <section class="card">
+    <div class="card-head">
+      <span>3D Live Attitude Tracker</span>
+      <span class="tag mono">MPU-6050 6-DOF</span>
+    </div>
+    <div class="canvas-wrap">
+      <canvas id="canvas3d"></canvas>
+      <div class="hud-readout mono">
+        <div class="metric-box roll"><div class="lbl">Roll (X)</div><div class="val" id="valRoll">0.0°</div></div>
+        <div class="metric-box pitch"><div class="lbl">Pitch (Y)</div><div class="val" id="valPitch">0.0°</div></div>
+        <div class="metric-box yaw"><div class="lbl">Yaw (Z)</div><div class="val" id="valYaw">0.0°</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Right Instruments -->
+  <div class="right-stack">
+    <section class="card">
+      <div class="card-head">
+        <span>Artificial Horizon</span>
+        <span class="tag mono" id="horizonBank">BANK 0°</span>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="canvasHorizon"></canvas>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span>G-Force Vector &amp; Shock</span>
+        <span class="tag mono" id="gTotalText">1.00 G</span>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="canvasG"></canvas>
+        <div id="shockBadge" class="shock-badge mono">SHOCK DETECTED</div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Bottom Oscilloscopes -->
+  <div class="bottom-strip">
+    <section class="card">
+      <div class="card-head">
+        <span>Accelerometer (g)</span>
+        <div class="legend mono">
+          <span><i class="dot" style="background:#22d3ee"></i>X <b id="axVal">0.00</b></span>
+          <span><i class="dot" style="background:#34d399"></i>Y <b id="ayVal">0.00</b></span>
+          <span><i class="dot" style="background:#f59e0b"></i>Z <b id="azVal">1.00</b></span>
+        </div>
+      </div>
+      <div class="canvas-wrap"><canvas id="canvasAccel"></canvas></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span>Gyroscope (deg/s)</span>
+        <div class="legend mono">
+          <span><i class="dot" style="background:#a78bfa"></i>X <b id="gxVal">0.0</b></span>
+          <span><i class="dot" style="background:#fb7185"></i>Y <b id="gyVal">0.0</b></span>
+          <span><i class="dot" style="background:#38bdf8"></i>Z <b id="gzVal">0.0</b></span>
+        </div>
+      </div>
+      <div class="canvas-wrap"><canvas id="canvasGyro"></canvas></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const state = {
+  target: { r: 0, p: 0, y: 0, ax: 0, ay: 0, az: 1, gx: 0, gy: 0, gz: 0, g: 1, t: 0 },
+  smooth: { r: 0, p: 0, y: 0 },
+  peakG: 1.0,
+  shockUntil: 0,
+  gTrail: [],
+  accelHist: { x: [], y: [], z: [] },
+  gyroHist: { x: [], y: [], z: [] },
+  maxPts: 160,
+  pktCount: 0,
+  lastHzTime: performance.now(),
+  connected: false,
+};
+
+const el = id => document.getElementById(id);
+
+function pushHist(obj, x, y, z) {
+  obj.x.push(x); obj.y.push(y); obj.z.push(z);
+  if (obj.x.length > state.maxPts) { obj.x.shift(); obj.y.shift(); obj.z.shift(); }
+}
+
+// SSE Live Stream
+function connectSSE() {
+  const es = new EventSource('/events');
+  es.onmessage = (ev) => {
+    try {
+      const d = JSON.parse(ev.data);
+      if (d.err) {
+        el('statusDot').className = 'brand-dot err';
+        el('statusText').textContent = 'SENSOR ERROR';
+        el('errorBanner').style.display = 'block';
+        el('errorBanner').textContent = 'Hardware-Hinweis: ' + d.err + (d.i2c ? ' | Gefundene I2C-Adressen: [' + d.i2c.join(', ') + ']' : '');
+        return;
+      }
+      if (d.r === undefined) return;
+
+      el('errorBanner').style.display = 'none';
+      el('statusDot').className = 'brand-dot live';
+      el('statusText').textContent = 'LIVE';
+      state.connected = true;
+      state.pktCount++;
+
+      Object.assign(state.target, d);
+      if (d.g > state.peakG) {
+        state.peakG = d.g;
+        el('peakGText').textContent = state.peakG.toFixed(2) + ' g';
+      }
+      if (d.g > 1.75) {
+        state.shockUntil = performance.now() + 500;
+      }
+      state.gTrail.push({ x: d.ax, y: d.ay });
+      if (state.gTrail.length > 28) state.gTrail.shift();
+
+      pushHist(state.accelHist, d.ax, d.ay, d.az);
+      pushHist(state.gyroHist, d.gx, d.gy, d.gz);
+
+      el('tempText').textContent = d.t.toFixed(1) + ' C';
+      el('gTotalText').textContent = d.g.toFixed(2) + ' G';
+      el('axVal').textContent = d.ax.toFixed(2);
+      el('ayVal').textContent = d.ay.toFixed(2);
+      el('azVal').textContent = d.az.toFixed(2);
+      el('gxVal').textContent = d.gx.toFixed(1);
+      el('gyVal').textContent = d.gy.toFixed(1);
+      el('gzVal').textContent = d.gz.toFixed(1);
+    } catch (_) {}
+  };
+  es.onerror = () => {
+    el('statusDot').className = 'brand-dot';
+    el('statusText').textContent = 'RECONNECTING';
+  };
+}
+connectSSE();
+
+el('btnCalibrate').onclick = async () => {
+  state.peakG = 1.0;
+  el('peakGText').textContent = '1.00 g';
+  el('btnCalibrate').textContent = 'Calibrating...';
+  await fetch('/api/calibrate', { method: 'POST' });
+  setTimeout(() => { el('btnCalibrate').textContent = 'Calibrate Gyro'; }, 700);
+};
+el('btnZeroYaw').onclick = () => fetch('/api/zero-yaw', { method: 'POST' });
+
+function fitCanvas(c) {
+  const dpr = window.devicePixelRatio || 1;
+  const r = c.getBoundingClientRect();
+  const w = Math.max(1, Math.round(r.width * dpr));
+  const h = Math.max(1, Math.round(r.height * dpr));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w: r.width, h: r.height };
+}
+
+// 3D Geometry: sleek ESP32 / Spacecraft Board
+const boardVerts = [
+  [-1.35, -0.14, -0.85], [1.35, -0.14, -0.85], [1.35, -0.14, 0.85], [-1.35, -0.14, 0.85], // top (y = -0.14 is up in canvas)
+  [-1.35,  0.14, -0.85], [1.35,  0.14, -0.85], [1.35,  0.14, 0.85], [-1.35,  0.14, 0.85], // bottom
+  // Nose cone (front = -Z)
+  [0.0, -0.14, -1.35], [0.0, 0.14, -1.35],
+  // Sensor chip block on top
+  [-0.35, -0.26, -0.35], [0.35, -0.26, -0.35], [0.35, -0.26, 0.35], [-0.35, -0.26, 0.35],
+];
+
+const boardFaces = [
+  { idx: [0, 1, 2, 3], color: 'rgba(34, 211, 238, 0.24)', stroke: '#22d3ee' },   // top deck
+  { idx: [4, 7, 6, 5], color: 'rgba(30, 41, 59, 0.78)', stroke: '#475569' },    // bottom deck
+  { idx: [0, 4, 5, 1], color: 'rgba(245, 158, 11, 0.28)', stroke: '#f59e0b' },  // front edge
+  { idx: [2, 6, 7, 3], color: 'rgba(56, 189, 248, 0.18)', stroke: '#38bdf8' },  // back edge
+  { idx: [0, 3, 7, 4], color: 'rgba(52, 211, 153, 0.20)', stroke: '#34d399' },  // left edge
+  { idx: [1, 5, 6, 2], color: 'rgba(167, 139, 250, 0.20)', stroke: '#a78bfa' }, // right edge
+  // Front nose chevron
+  { idx: [0, 8, 1], color: 'rgba(245, 158, 11, 0.55)', stroke: '#fbbf24' },
+  { idx: [4, 5, 9], color: 'rgba(245, 158, 11, 0.35)', stroke: '#f59e0b' },
+  // MPU chip on top
+  { idx: [10, 11, 12, 13], color: 'rgba(15, 23, 42, 0.92)', stroke: '#22d3ee' },
+];
+
+function rotate3D(p, rollDeg, pitchDeg, yawDeg) {
+  const r = rollDeg * Math.PI / 180;
+  const pt = pitchDeg * Math.PI / 180;
+  const yw = yawDeg * Math.PI / 180;
+
+  let [x, y, z] = p;
+  // Pitch (around X)
+  let y1 = y * Math.cos(pt) - z * Math.sin(pt);
+  let z1 = y * Math.sin(pt) + z * Math.cos(pt);
+  y = y1; z = z1;
+  // Roll (around Z)
+  let x2 = x * Math.cos(r) - y * Math.sin(r);
+  let y2 = x * Math.sin(r) + y * Math.cos(r);
+  x = x2; y = y2;
+  // Yaw (around Y)
+  let x3 = x * Math.cos(yw) + z * Math.sin(yw);
+  let z3 = -x * Math.sin(yw) + z * Math.cos(yw);
+  return [x3, y, z3];
+}
+
+function project(p, cx, cy, scale) {
+  const camZ = 5.2;
+  const f = scale / (camZ + p[2]);
+  return [cx + p[0] * f, cy + p[1] * f, p[2]];
+}
+
+function draw3D() {
+  const { ctx, w, h } = fitCanvas(el('canvas3d'));
+  ctx.clearRect(0, 0, w, h);
+
+  const cx = w * 0.5;
+  const cy = h * 0.45;
+  const scale = Math.min(w, h) * 1.15;
+
+  // Subtle radial glow
+  const grd = ctx.createRadialGradient(cx, cy, 10, cx, cy, Math.min(w, h) * 0.52);
+  grd.addColorStop(0, 'rgba(34, 211, 238, 0.12)');
+  grd.addColorStop(1, 'rgba(6, 10, 17, 0)');
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, 0, w, h);
+
+  // Reference floor grid (fixed in world space, tilted slightly for perspective)
+  ctx.strokeStyle = 'rgba(29, 44, 70, 0.55)';
+  ctx.lineWidth = 1;
+  for (let i = -3; i <= 3; i++) {
+    const a = project(rotate3D([i * 0.7, 1.35, -2.1], 0, 18, 0), cx, cy, scale);
+    const b = project(rotate3D([i * 0.7, 1.35,  2.1], 0, 18, 0), cx, cy, scale);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    const c = project(rotate3D([-2.1, 1.35, i * 0.7], 0, 18, 0), cx, cy, scale);
+    const d = project(rotate3D([ 2.1, 1.35, i * 0.7], 0, 18, 0), cx, cy, scale);
+    ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.stroke();
+  }
+
+  // View camera pitch (+16 deg) applied after object rotation
+  const camPitch = 16;
+  const xform = (v) => {
+    const rot = rotate3D(v, state.smooth.r, state.smooth.p, state.smooth.y);
+    return rotate3D(rot, 0, camPitch, 0);
+  };
+
+  // Draw 3D axes
+  const origin = project(xform([0, 0, 0]), cx, cy, scale);
+  const axes = [
+    { vec: [1.9, 0, 0], color: '#22d3ee', label: 'X' },
+    { vec: [0, -1.4, 0], color: '#34d399', label: 'Z' },
+    { vec: [0, 0, -1.9], color: '#f59e0b', label: 'FWD' },
+  ];
+  axes.forEach(ax => {
+    const end = project(xform(ax.vec), cx, cy, scale);
+    ctx.strokeStyle = ax.color;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(origin[0], origin[1]); ctx.lineTo(end[0], end[1]); ctx.stroke();
+    ctx.fillStyle = ax.color;
+    ctx.font = 'bold 11px ui-monospace, monospace';
+    ctx.fillText(ax.label, end[0] + 5, end[1] + 4);
+  });
+
+  // Transform and sort faces (painter's algorithm)
+  const pts = boardVerts.map(v => project(xform(v), cx, cy, scale));
+  const sorted = boardFaces.map(f => {
+    const avgZ = f.idx.reduce((s, i) => s + pts[i][2], 0) / f.idx.length;
+    return { ...f, avgZ };
+  }).sort((a, b) => b.avgZ - a.avgZ);
+
+  sorted.forEach(f => {
+    ctx.beginPath();
+    f.idx.forEach((vi, k) => {
+      if (k === 0) ctx.moveTo(pts[vi][0], pts[vi][1]);
+      else ctx.lineTo(pts[vi][0], pts[vi][1]);
+    });
+    ctx.closePath();
+    ctx.fillStyle = f.color;
+    ctx.fill();
+    ctx.strokeStyle = f.stroke;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  });
+}
+
+function drawHorizon() {
+  const { ctx, w, h } = fitCanvas(el('canvasHorizon'));
+  ctx.clearRect(0, 0, w, h);
+  const cx = w / 2, cy = h / 2;
+  const rad = Math.min(w, h) * 0.42;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+  ctx.clip();
+
+  ctx.translate(cx, cy);
+  ctx.rotate((-state.smooth.r * Math.PI) / 180);
+  const pitchOffset = Math.max(-rad, Math.min(rad, (state.smooth.p / 45) * rad));
+  ctx.translate(0, pitchOffset);
+
+  // Sky
+  ctx.fillStyle = '#0c3b66';
+  ctx.fillRect(-rad * 2, -rad * 2.5, rad * 4, rad * 2.5);
+  // Ground
+  ctx.fillStyle = '#4a2b17';
+  ctx.fillRect(-rad * 2, 0, rad * 4, rad * 2.5);
+  // Horizon line
+  ctx.strokeStyle = '#e6eefb';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-rad * 2, 0); ctx.lineTo(rad * 2, 0); ctx.stroke();
+
+  // Pitch ladder
+  ctx.strokeStyle = 'rgba(230, 238, 251, 0.65)';
+  ctx.lineWidth = 1;
+  ctx.fillStyle = 'rgba(230, 238, 251, 0.8)';
+  ctx.font = '10px ui-monospace, monospace';
+  for (let deg = -30; deg <= 30; deg += 10) {
+    if (deg === 0) continue;
+    const y = -(deg / 45) * rad;
+    const half = deg % 20 === 0 ? 28 : 16;
+    ctx.beginPath(); ctx.moveTo(-half, y); ctx.lineTo(half, y); ctx.stroke();
+    if (deg % 20 === 0) ctx.fillText(Math.abs(deg), half + 5, y + 3);
+  }
+  ctx.restore();
+
+  // Outer ring
+  ctx.strokeStyle = '#1d2c46';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.stroke();
+
+  // Center aircraft reticle
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(cx - 28, cy); ctx.lineTo(cx - 8, cy); ctx.lineTo(cx - 8, cy + 6);
+  ctx.moveTo(cx + 28, cy); ctx.lineTo(cx + 8, cy); ctx.lineTo(cx + 8, cy + 6);
+  ctx.stroke();
+  ctx.fillStyle = '#f59e0b';
+  ctx.beginPath(); ctx.arc(cx, cy, 2.5, 0, Math.PI * 2); ctx.fill();
+
+  el('horizonBank').textContent = 'BANK ' + Math.round(state.smooth.r) + '°';
+}
+
+function drawGForce() {
+  const { ctx, w, h } = fitCanvas(el('canvasG'));
+  ctx.clearRect(0, 0, w, h);
+  const cx = w / 2, cy = h / 2;
+  const maxR = Math.min(w, h) * 0.42;
+
+  // Concentric G rings (1g, 2g, 3g)
+  [1, 2, 3].forEach((g, idx) => {
+    const r = (g / 3) * maxR;
+    ctx.strokeStyle = idx === 2 ? 'rgba(251, 113, 133, 0.35)' : 'rgba(29, 44, 70, 0.9)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#7f93b3';
+    ctx.font = '10px ui-monospace, monospace';
+    ctx.fillText(g + 'G', cx + 4, cy - r + 11);
+  });
+
+  // Crosshair
+  ctx.strokeStyle = 'rgba(29, 44, 70, 0.7)';
+  ctx.beginPath();
+  ctx.moveTo(cx - maxR, cy); ctx.lineTo(cx + maxR, cy);
+  ctx.moveTo(cx, cy - maxR); ctx.lineTo(cx, cy + maxR);
+  ctx.stroke();
+
+  // Trail
+  state.gTrail.forEach((pt, i) => {
+    const px = cx + Math.max(-3, Math.min(3, pt.x)) / 3 * maxR;
+    const py = cy + Math.max(-3, Math.min(3, pt.y)) / 3 * maxR;
+    const alpha = (i + 1) / state.gTrail.length;
+    ctx.fillStyle = `rgba(34, 211, 238, ${alpha * 0.55})`;
+    ctx.beginPath(); ctx.arc(px, py, 2 + alpha * 3, 0, Math.PI * 2); ctx.fill();
+  });
+
+  // Current dot
+  const gx = cx + Math.max(-3, Math.min(3, state.target.ax)) / 3 * maxR;
+  const gy = cy + Math.max(-3, Math.min(3, state.target.ay)) / 3 * maxR;
+  const shock = performance.now() < state.shockUntil;
+  ctx.fillStyle = shock ? '#fb7185' : '#22d3ee';
+  ctx.shadowColor = shock ? '#fb7185' : '#22d3ee';
+  ctx.shadowBlur = 12;
+  ctx.beginPath(); ctx.arc(gx, gy, 6, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowBlur = 0;
+
+  el('shockBadge').classList.toggle('active', shock);
+}
+
+function drawGraph(canvasId, hist, range, colors) {
+  const { ctx, w, h } = fitCanvas(el(canvasId));
+  ctx.clearRect(0, 0, w, h);
+
+  // Midline + grid
+  ctx.strokeStyle = 'rgba(29, 44, 70, 0.65)';
+  ctx.lineWidth = 1;
+  [0.25, 0.5, 0.75].forEach(f => {
+    ctx.beginPath(); ctx.moveTo(0, h * f); ctx.lineTo(w, h * f); ctx.stroke();
+  });
+
+  const series = [hist.x, hist.y, hist.z];
+  series.forEach((arr, si) => {
+    if (arr.length < 2) return;
+    ctx.strokeStyle = colors[si];
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    arr.forEach((v, i) => {
+      const x = (i / (state.maxPts - 1)) * w;
+      const clamped = Math.max(-range, Math.min(range, v));
+      const y = h * 0.5 - (clamped / range) * (h * 0.44);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+}
+
+function tick() {
+  const alpha = 0.25;
+  let dr = state.target.r - state.smooth.r;
+  if (dr > 180) dr -= 360;
+  if (dr < -180) dr += 360;
+  state.smooth.r += dr * alpha;
+  if (state.smooth.r > 180) state.smooth.r -= 360;
+  if (state.smooth.r < -180) state.smooth.r += 360;
+
+  let dp = state.target.p - state.smooth.p;
+  if (dp > 180) dp -= 360;
+  if (dp < -180) dp += 360;
+  state.smooth.p += dp * alpha;
+
+  let dy = state.target.y - state.smooth.y;
+  if (dy > 180) dy -= 360;
+  if (dy < -180) dy += 360;
+  state.smooth.y += dy * alpha;
+  if (state.smooth.y > 180) state.smooth.y -= 360;
+  if (state.smooth.y < -180) state.smooth.y += 360;
+
+  el('valRoll').textContent = state.smooth.r.toFixed(1) + '°';
+  el('valPitch').textContent = state.smooth.p.toFixed(1) + '°';
+  el('valYaw').textContent = state.smooth.y.toFixed(1) + '°';
+
+  const now = performance.now();
+  if (now - state.lastHzTime >= 1000) {
+    el('hzText').textContent = state.pktCount + ' Hz';
+    state.pktCount = 0;
+    state.lastHzTime = now;
+  }
+
+  draw3D();
+  drawHorizon();
+  drawGForce();
+  drawGraph('canvasAccel', state.accelHist, 2.5, ['#22d3ee', '#34d399', '#f59e0b']);
+  drawGraph('canvasGyro', state.gyroHist, 250, ['#a78bfa', '#fb7185', '#38bdf8']);
+
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
